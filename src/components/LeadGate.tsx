@@ -1,8 +1,8 @@
 // LeadGate — modal "Mở khóa Gmail của Hoàng": form validate, decode Gmail khi submit hợp lệ,
 // lưu trạng thái đã mở khóa vào sessionStorage (mở lại trong cùng phiên thì hiện email luôn).
-// Khi submit hợp lệ còn mở mailto tới Gmail của Hoàng (subject/body điền sẵn tên, SĐT,
-// công ty) qua anchor tạm thời — site không có backend nên người điền bấm Gửi trong
-// app mail của họ để hoàn tất. KHÔNG log email ra console.
+// Khi submit hợp lệ, lead (tên, SĐT, công ty) được POST tới Formspree để tự về inbox
+// của Hoàng; nếu chưa cấu hình endpoint hoặc gửi lỗi thì fallback mở mailto điền sẵn
+// qua anchor tạm thời để không mất lead. KHÔNG log email ra console.
 'use client';
 
 import { AnimatePresence, motion } from 'framer-motion';
@@ -14,6 +14,10 @@ import { decodeGmail, validateName, validatePhone } from '@/lib/email';
 
 const UNLOCKED_KEY = 'leadgate-unlocked';
 
+// Endpoint Formspree nhận lead — lead tự về inbox vudinhhoangf.work@gmail.com.
+// Để trống hoặc gửi lỗi thì form fallback mở mailto như cũ.
+const FORMSPREE_ENDPOINT = 'https://formspree.io/f/mjyryjbw';
+
 export default function LeadGate() {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
@@ -23,6 +27,7 @@ export default function LeadGate() {
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [email, setEmail] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [sending, setSending] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const firstFieldRef = useRef<HTMLInputElement>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -82,30 +87,57 @@ export default function LeadGate() {
     [],
   );
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (sending) return;
     const nameErr = validateName(name);
     const phoneErr = validatePhone(phone);
     setNameError(nameErr);
     setPhoneError(phoneErr);
     if (nameErr || phoneErr) return;
     const decoded = decodeGmail();
+    const subject = `Lead mới từ portfolio — ${name.trim()}`;
+    // Gửi lead tới Formspree để tự về inbox của Hoàng. Lỗi mạng/endpoint chưa
+    // cấu hình thì fallback mở mailto điền sẵn để không mất lead.
+    let sent = false;
+    if (FORMSPREE_ENDPOINT) {
+      setSending(true);
+      try {
+        const response = await fetch(FORMSPREE_ENDPOINT, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            name: name.trim(),
+            phone: phone.trim(),
+            company: company.trim(),
+            _subject: subject,
+          }),
+        });
+        sent = response.ok;
+      } catch {
+        sent = false;
+      } finally {
+        setSending(false);
+      }
+    }
     setEmail(decoded);
     window.sessionStorage.setItem(UNLOCKED_KEY, '1');
-    // Site không có backend: mở app mail của người điền với thư gửi tới Hoàng,
-    // subject/body điền sẵn. Anchor tạm thời nên không làm mất trạng thái mở khóa.
-    const subject = `Lead mới từ portfolio — ${name.trim()}`;
-    const body = [
-      `Họ tên: ${name.trim()}`,
-      `Số điện thoại: ${phone.trim()}`,
-      `Công ty: ${company.trim() || '—'}`,
-    ].join('\n');
-    const mailto = `mailto:${decoded}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-    const link = document.createElement('a');
-    link.href = mailto;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    if (!sent) {
+      const body = [
+        `Họ tên: ${name.trim()}`,
+        `Số điện thoại: ${phone.trim()}`,
+        `Công ty: ${company.trim() || '—'}`,
+      ].join('\n');
+      const mailto = `mailto:${decoded}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      const link = document.createElement('a');
+      link.href = mailto;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
   };
 
   const handleCopy = async () => {
@@ -252,13 +284,15 @@ export default function LeadGate() {
                 </div>
                 <button
                   type="submit"
-                  className="w-full rounded-full bg-[var(--accent)] px-5 py-3.5 text-sm font-semibold text-white transition hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                  disabled={sending}
+                  className="w-full rounded-full bg-[var(--accent)] px-5 py-3.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
                 >
-                  Mở khóa Email
+                  {sending ? 'Đang gửi...' : 'Mở khóa Email'}
                 </button>
                 <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                  Bấm “Mở khóa Email” sẽ mở app mail của bạn với thư gửi tới Hoàng (điền sẵn
-                  tên, SĐT, công ty) — bạn bấm Gửi trong app mail để hoàn tất.
+                  {FORMSPREE_ENDPOINT
+                    ? 'Bấm “Mở khóa Email” sẽ gửi thông tin của bạn tới Hoàng để tiện liên hệ lại, đồng thời Gmail của Hoàng sẽ được mở khóa.'
+                    : 'Bấm “Mở khóa Email” sẽ mở app mail của bạn với thư gửi tới Hoàng (điền sẵn tên, SĐT, công ty) — bạn bấm Gửi trong app mail để hoàn tất.'}
                 </p>
               </form>
             )}
